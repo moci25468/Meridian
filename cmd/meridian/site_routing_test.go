@@ -118,9 +118,6 @@ func TestPathIngressClientTrailingSlashWorksForAPIAndVideo(t *testing.T) {
 			upstreamPaths := make(chan string, 3)
 			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				upstreamPaths <- r.URL.RequestURI()
-				if mode == mainVideoStreamModeDirect && strings.Contains(r.URL.Path, "/videos/") && r.Header.Get("Range") != "bytes=0-1" {
-					t.Errorf("direct video probe Range = %q", r.Header.Get("Range"))
-				}
 				_, _ = io.WriteString(w, "upstream response")
 			}))
 			defer upstream.Close()
@@ -144,15 +141,22 @@ func TestPathIngressClientTrailingSlashWorksForAPIAndVideo(t *testing.T) {
 			} {
 				w := httptest.NewRecorder()
 				router.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "https://panel.example"+test.path, nil))
-				if got := <-upstreamPaths; got != test.want {
-					t.Fatalf("upstream URI = %q, want %q", got, test.want)
-				}
 				if mode == mainVideoStreamModeDirect && strings.Contains(test.want, "/videos/") {
+					select {
+					case got := <-upstreamPaths:
+						t.Fatalf("unexpected direct video probe to %q", got)
+					default:
+					}
 					if w.Code != http.StatusTemporaryRedirect || w.Header().Get("Location") != upstream.URL+test.want || w.Body.Len() != 0 {
 						t.Fatalf("direct video response = %d, Location %q, body %q", w.Code, w.Header().Get("Location"), w.Body.String())
 					}
-				} else if w.Code != http.StatusOK || w.Body.String() != "upstream response" {
+					continue
+				}
+				if w.Code != http.StatusOK || w.Body.String() != "upstream response" {
 					t.Fatalf("proxied response = %d, body %q", w.Code, w.Body.String())
+				}
+				if got := <-upstreamPaths; got != test.want {
+					t.Fatalf("upstream URI = %q, want %q", got, test.want)
 				}
 			}
 		})

@@ -306,9 +306,7 @@ func TestDirectPlaybackPathIngressNeverRedirectsBackToProxy(t *testing.T) {
 	app := newTestApp(t)
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.Contains(r.URL.Path, "/Videos/") {
-			if r.Header.Get("Range") != "bytes=0-1" {
-				t.Errorf("media probe Range=%q", r.Header.Get("Range"))
-			}
+			t.Errorf("unexpected fixed-target media probe to %s", r.URL.Path)
 			_, _ = io.WriteString(w, "media must not pass through")
 			return
 		}
@@ -346,6 +344,9 @@ func TestDirectPlaybackCloudRedirectDoesNotFetchMedia(t *testing.T) {
 	req := redirectRuntimeEligibleRequest(http.MethodGet, target.String())
 	req = req.WithContext(context.WithValue(req.Context(), mainVideoDirectFallbackContextKey{}, target))
 	transport := &redirectFollowTransport{mainVideoDirect: true, dynamicPolicy: policy, dynamicState: state, base: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		if got := r.Header.Get("Range"); got != "bytes=0-1" {
+			t.Fatalf("dynamic discovery probe Range = %q", got)
+		}
 		return redirectRuntimeResponse(r, 302, []string{"https://cloud.example.com/signed-opaque-id?sign=client"}, io.NopCloser(strings.NewReader("redirect"))), nil
 	}), dynamicTransportFactory: func(*url.URL, []net.IP, *dynamicSelfTargetPolicy) (*http.Transport, error) {
 		t.Fatal("direct cloud media must not be fetched by proxy")

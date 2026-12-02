@@ -53,15 +53,6 @@ func TestMainVideoDirectModeRedirectsOnlyMainVideo(t *testing.T) {
 	var upstreamHits atomic.Int64
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		upstreamHits.Add(1)
-		if r.URL.Path == "/base/Videos/1/stream.mkv" {
-			if r.Header.Get("Range") != "bytes=0-1" || r.Header.Get("X-Emby-Token") != "client-token" {
-				t.Errorf("direct probe headers = %#v", r.Header)
-			}
-			w.Header().Set("Content-Range", "bytes 0-1/10")
-			w.WriteHeader(http.StatusPartialContent)
-			_, _ = io.WriteString(w, "video-body-must-not-cross")
-			return
-		}
 		_, _ = io.WriteString(w, "proxied:"+r.URL.Path)
 	}))
 	defer upstream.Close()
@@ -103,8 +94,8 @@ func TestMainVideoDirectModeRedirectsOnlyMainVideo(t *testing.T) {
 	if resp.StatusCode != http.StatusTemporaryRedirect || !strings.HasSuffix(location, "/base/Videos/1/stream.mkv?api_key=client-visible") || strings.Contains(location, "origin_secret") {
 		t.Fatalf("direct response status=%d Location=%q", resp.StatusCode, location)
 	}
-	if got := upstreamHits.Load(); got != 1 {
-		t.Fatalf("direct main video probe reached upstream %d times, want 1", got)
+	if got := upstreamHits.Load(); got != 0 {
+		t.Fatalf("fixed direct video contacted upstream %d times, want 0", got)
 	}
 
 	for _, path := range []string{"/Items/1/Images/Primary.jpg", "/Videos/1/Subtitles/2/Stream.ass", "/System/Info/Public"} {
@@ -118,8 +109,8 @@ func TestMainVideoDirectModeRedirectsOnlyMainVideo(t *testing.T) {
 			t.Fatalf("proxied path %s status=%d read=%v body=%q", path, resp.StatusCode, readErr, body)
 		}
 	}
-	if got := upstreamHits.Load(); got != 4 {
-		t.Fatalf("total upstream hits = %d, want 4", got)
+	if got := upstreamHits.Load(); got != 3 {
+		t.Fatalf("total upstream hits = %d, want 3", got)
 	}
 }
 

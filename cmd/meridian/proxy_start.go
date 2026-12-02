@@ -405,6 +405,11 @@ func (pm *ProxyManager) StartSite(site Site) error {
 			if tracker := backendAddressTrackerFromContext(r.Context()); tracker != nil {
 				tracker.SetURL(directTarget)
 			}
+			// Only redirect discovery can replace the configured playback URL.
+			if !redirectPolicy.sourceEnabled(dynamicDiscoverySourceRedirect) {
+				writeMainVideoDirectRedirect(w, directTarget)
+				return
+			}
 			r = r.WithContext(context.WithValue(r.Context(), mainVideoDirectFallbackContextKey{}, directTarget))
 		}
 
