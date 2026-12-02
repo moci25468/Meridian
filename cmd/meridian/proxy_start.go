@@ -150,7 +150,9 @@ func (pm *ProxyManager) StartSite(site Site) error {
 	proxyTransport := http.DefaultTransport.(*http.Transport).Clone()
 	proxyTransport.TLSClientConfig = secureTLSConfig("")
 	proxyTransport.ResponseHeaderTimeout = 30 * time.Second
-	proxyTransport.MaxIdleConnsPerHost = 32
+	proxyTransport.MaxIdleConnsPerHost = 100
+	proxyTransport.MaxIdleConns = 200
+	proxyTransport.IdleConnTimeout = 90 * time.Second
 	inst.transport = proxyTransport
 	baseTransport := http.RoundTripper(proxyTransport)
 	if pingCacheState != nil {
