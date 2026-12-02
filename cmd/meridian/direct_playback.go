@@ -77,23 +77,60 @@ func rewriteDirectPlaybackURLs(value any, base *url.URL, depth int) {
 			if strings.EqualFold(key, "RequiredHttpHeaders") {
 				continue
 			}
-			if strings.EqualFold(key, "DirectStreamUrl") || strings.EqualFold(key, "TranscodingUrl") {
-				if raw, ok := child.(string); ok && raw != "" && !strings.ContainsAny(raw, "\\\r\n") {
-					parsed, err := url.Parse(raw)
-					if err == nil && parsed.User == nil {
-						resolved := base.ResolveReference(parsed)
-						if resolved.Scheme == "http" || resolved.Scheme == "https" {
-							item[key] = resolved.String()
-						}
-					}
+			if raw, ok := child.(string); ok && directPlaybackURLCandidate(item, key, raw) {
+				if resolved := resolveDirectPlaybackURL(raw, base); resolved != "" {
+					item[key] = resolved
 				}
 			} else {
 				rewriteDirectPlaybackURLs(child, base, depth+1)
 			}
 		}
 	case []any:
-		for _, child := range item {
-			rewriteDirectPlaybackURLs(child, base, depth+1)
+		for index, child := range item {
+			if raw, ok := child.(string); ok && directPlaybackURLCandidate(nil, "", raw) {
+				if resolved := resolveDirectPlaybackURL(raw, base); resolved != "" {
+					item[index] = resolved
+				}
+			} else {
+				rewriteDirectPlaybackURLs(child, base, depth+1)
+			}
 		}
 	}
+}
+
+// directPlaybackURLCandidate reports whether a string field carries a media
+// address that direct playback must keep outside Meridian: the known stream
+// fields, subtitles DeliveryUrl, and HLS/DASH manifest addresses in any field.
+func directPlaybackURLCandidate(object map[string]any, key, value string) bool {
+	if value == "" || strings.ContainsAny(value, "\\\r\n") {
+		return false
+	}
+	mediaField := false
+	for _, field := range []string{"DirectStreamUrl", "TranscodingUrl", "Path", "DeliveryUrl"} {
+		mediaField = mediaField || strings.EqualFold(key, field)
+	}
+	if !mediaField {
+		if manifestSource, err := playbackInfoManifestSource(object, key, value); err != nil || manifestSource == "" {
+			return false
+		}
+	}
+	// Path usually holds a server-local file; only an absolute http(s) address
+	// is a media URL the client can fetch directly.
+	if strings.EqualFold(key, "Path") {
+		_, ok := playbackInfoExtremeNetworkURL(value, nil)
+		return ok
+	}
+	return true
+}
+
+func resolveDirectPlaybackURL(raw string, base *url.URL) string {
+	parsed, err := url.Parse(raw)
+	if err != nil || parsed.User != nil {
+		return ""
+	}
+	resolved := base.ResolveReference(parsed)
+	if resolved.Hostname() == "" || resolved.Opaque != "" || (resolved.Scheme != "http" && resolved.Scheme != "https") {
+		return ""
+	}
+	return resolved.String()
 }
