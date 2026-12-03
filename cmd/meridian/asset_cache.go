@@ -97,10 +97,13 @@ func assetCacheTargetURL(r *http.Request, upstream *url.URL) *url.URL {
 }
 
 func assetCacheRequestEligible(site Site, r *http.Request, target *url.URL) bool {
-	if !site.AssetCacheEnabled || r == nil || target == nil || (r.Method != http.MethodGet && r.Method != http.MethodHead) {
+	if !site.AssetCacheEnabled || r == nil || r.URL == nil || target == nil || (r.Method != http.MethodGet && r.Method != http.MethodHead) {
 		return false
 	}
 	if r.Header.Get("Range") != "" || hasUpgradeIntent(r) || isReservedDynamicRoute(r.URL.Path) || isPlaybackRedirectEndpoint(r.URL.Path) || isPlaybackInfoRequest(r.URL.Path) || dynamicStructuredRequestSource(r.URL.Path) != "" {
+		return false
+	}
+	if isPlaybackRequest(r.URL.Path) || isPlaybackRequest(target.Path) || isMainVideoStreamURL(r.URL) || isMainVideoStreamURL(target) {
 		return false
 	}
 	ext := strings.ToLower(filepath.Ext(target.Path))
@@ -315,8 +318,8 @@ func (c *assetCache) read(req *assetCacheRequest, now time.Time) (*assetCacheHit
 	return &assetCacheHit{meta: meta, body: body}, nil
 }
 
-func assetCacheResponseEligible(resp *http.Response, body []byte) bool {
-	if resp == nil || resp.StatusCode != http.StatusOK || len(body) == 0 || int64(len(body)) > maxAssetCacheObject || len(resp.Header.Values("Set-Cookie")) > 0 {
+func assetCacheResponseHeaderEligible(resp *http.Response) bool {
+	if resp == nil || resp.StatusCode != http.StatusOK || len(resp.Header.Values("Set-Cookie")) > 0 {
 		return false
 	}
 	cacheControl := strings.ToLower(resp.Header.Get("Cache-Control"))
@@ -336,6 +339,10 @@ func assetCacheResponseEligible(resp *http.Response, body []byte) bool {
 		return false
 	}
 	return strings.HasPrefix(mediaType, "image/") || strings.HasPrefix(mediaType, "font/") || mediaType == "text/css" || strings.Contains(mediaType, "javascript") || mediaType == "application/wasm" || mediaType == "application/font-woff"
+}
+
+func assetCacheResponseEligible(resp *http.Response, body []byte) bool {
+	return len(body) > 0 && int64(len(body)) <= maxAssetCacheObject && assetCacheResponseHeaderEligible(resp)
 }
 
 func cacheableResponseHeaders(header http.Header) map[string][]string {
@@ -447,7 +454,7 @@ func prepareAssetCacheResponse(resp *http.Response, cache *assetCache, site Site
 	if cacheReq.method == http.MethodHead {
 		return nil
 	}
-	if resp.ContentLength > maxAssetCacheObject {
+	if resp.ContentLength > maxAssetCacheObject || !assetCacheResponseHeaderEligible(resp) {
 		resp.Header.Set("X-Meridian-Cache", "BYPASS")
 		return nil
 	}

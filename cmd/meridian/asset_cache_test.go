@@ -17,7 +17,7 @@ import (
 )
 
 func TestAssetCacheEligibilityExcludesPlaybackAndSensitiveRequests(t *testing.T) {
-	site := Site{AssetCacheEnabled: true, AssetCacheTTLSec: 3600, AssetCacheMaxBytes: 16 << 20, AssetCacheRules: "*/file/*\n*/emby/Items/*/Images/*\n*/web/*"}
+	site := Site{AssetCacheEnabled: true, AssetCacheTTLSec: 3600, AssetCacheMaxBytes: 16 << 20, AssetCacheRules: "*"}
 	base, _ := url.Parse("https://media.example")
 	cases := []struct {
 		path        string
@@ -27,6 +27,8 @@ func TestAssetCacheEligibilityExcludesPlaybackAndSensitiveRequests(t *testing.T)
 		{path: "/emby/Items/1/Images/Primary.jpg", want: true},
 		{path: "/web/app.js", want: true},
 		{path: "/Videos/1/stream.mp4", want: false},
+		{path: "/emby/Videos/1/stream", want: false},
+		{path: "/emby/Audio/1/stream", want: false},
 		{path: "/live/master.m3u8", want: false},
 		{path: "/_meridian/d/token", want: false},
 		{path: "/emby/Items/1/Images/Primary.jpg", rangeHeader: "bytes=0-9", want: false},
@@ -261,6 +263,43 @@ func TestAssetCacheProxyHitAndMediaBypass(t *testing.T) {
 	if got := mediaRequests.Load(); got != 2 {
 		t.Fatalf("media upstream requests=%d want 2", got)
 	}
+}
+
+func TestPrepareAssetCacheResponseBypassesMediaBeforeReadingBody(t *testing.T) {
+	cache := newAssetCache(t.TempDir())
+	site := Site{ID: 32, AssetCacheEnabled: true, AssetCacheTTLSec: 3600, AssetCacheMaxBytes: 16 << 20, AssetCacheRules: "*"}
+	target, _ := url.Parse("https://media.example/file/movie")
+	inbound := httptest.NewRequest(http.MethodGet, "https://proxy.example/file/movie", nil)
+	cacheReq := cache.request(site, inbound, target)
+	if cacheReq == nil {
+		t.Fatal("media request unexpectedly eligible for cache")
+	}
+
+	body := &countingReadCloser{ReadCloser: io.NopCloser(strings.NewReader("media-body"))}
+	request := inbound.WithContext(context.WithValue(inbound.Context(), assetCacheContextKey{}, cacheReq))
+	response := &http.Response{
+		StatusCode:    http.StatusOK,
+		Header:        http.Header{"Content-Type": []string{"video/mp4"}},
+		ContentLength: -1,
+		Body:          body,
+		Request:       request,
+	}
+	if err := prepareAssetCacheResponse(response, cache, site); err != nil {
+		t.Fatal(err)
+	}
+	if body.reads != 0 || response.Header.Get("X-Meridian-Cache") != "BYPASS" {
+		t.Fatalf("reads=%d cache=%q, want no reads and BYPASS", body.reads, response.Header.Get("X-Meridian-Cache"))
+	}
+}
+
+type countingReadCloser struct {
+	io.ReadCloser
+	reads int
+}
+
+func (r *countingReadCloser) Read(p []byte) (int, error) {
+	r.reads++
+	return r.ReadCloser.Read(p)
 }
 
 func TestPrepareAssetCacheResponseSupportsChunkedBodies(t *testing.T) {
